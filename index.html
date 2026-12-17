@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Sham Lab (BCEAD) — Literature Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --fg: #e2e8f0;
+      --card: #111827;
+      --border: #1e293b;
+      --muted: #94a3b8;
+      --primary: #6366f1;
+    }
+    html.light {
+      --bg: #f8fafc;
+      --fg: #0f172a;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --muted: #475569;
+      --primary: #4f46e5;
+    }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); }
+  </style>
+</head>
+<body class="antialiased flex flex-col h-full">
+  <!-- Password Gate -->
+  <div id="gate" class="flex-1 flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-2xl space-y-5">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-[var(--primary)] text-white flex items-center justify-center font-bold text-sm">
+          LS
+        </div>
+        <div>
+          <h1 class="text-base font-semibold leading-tight">Sham Lab Literature Hub</h1>
+          <p class="text-xs text-[var(--muted)]">BCEAD &middot; NUS Microbiology &amp; Immunology</p>
+        </div>
+      </div>
+
+      <form id="unlock-form" class="space-y-3">
+        <div>
+          <label for="pw" class="block text-xs font-medium text-[var(--muted)] mb-1.5">Lab Password</label>
+          <input id="pw" type="password" autocomplete="current-password" required autofocus
+            placeholder="Enter password"
+            class="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--fg)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]" />
+        </div>
+        <button id="unlock-btn" type="submit"
+          class="w-full rounded-xl bg-[var(--primary)] hover:opacity-90 text-white font-medium text-sm py-2.5 transition">
+          Unlock Hub
+        </button>
+        <p id="err" class="text-xs text-rose-400 hidden"></p>
+      </form>
+
+      <p class="text-[11px] text-[var(--muted)] leading-relaxed">
+        Client-side AES-256-CBC + HMAC-SHA256 encrypted. Decryption happens locally in your browser.
+      </p>
+    </div>
+  </div>
+
+  <!-- Unlocked App Shell -->
+  <div id="app" class="hidden flex-1 flex flex-col h-full">
+    <nav class="shrink-0 border-b border-[var(--border)] bg-[var(--card)] px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="px-2 py-0.5 rounded-md bg-[var(--primary)] text-white font-bold text-xs">BCEAD</span>
+        <div class="flex items-center gap-1 text-xs">
+          <button data-tab="network" class="tab-btn px-3 py-1.5 rounded-lg font-medium transition">Reading Network (55)</button>
+          <button data-tab="brief" class="tab-btn px-3 py-1.5 rounded-lg font-medium transition">Tier 1 Brief (15)</button>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 text-xs">
+        <span id="status-msg" class="text-[var(--muted)] hidden">Decrypting&hellip;</span>
+        <button id="theme-btn" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:border-[var(--primary)]">
+          Light / Dark
+        </button>
+        <button id="lock-btn" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:border-rose-500 text-[var(--muted)] hover:text-rose-400">
+          Lock
+        </button>
+      </div>
+    </nav>
+    <iframe id="view-frame" class="flex-1 w-full border-0 bg-[var(--bg)]" title="Sham Lab Literature View"></iframe>
+  </div>
+
+  <script>
+    const b64ToBytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const cache = {};
+    let currentPassword = null;
+    let currentTab = 'network';
+    let currentTheme = 'dark';
+
+    try {
+      const savedTheme = sessionStorage.getItem('sham_theme');
+      if (savedTheme === 'light') {
+        currentTheme = 'light';
+        document.documentElement.classList.add('light');
+      }
+    } catch (e) {}
+
+    async function decryptBlob(blob, password) {
+      const enc = new TextEncoder();
+      const salt = b64ToBytes(blob.salt);
+      const iv = b64ToBytes(blob.iv);
+      const mac = b64ToBytes(blob.mac);
+      const ct = b64ToBytes(blob.ct);
+
+      const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+      const bits = await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt, iterations: blob.iter, hash: 'SHA-256' },
+        baseKey,
+        512
+      );
+      const raw = new Uint8Array(bits);
+      const encKey = await crypto.subtle.importKey('raw', raw.slice(0, 32), { name: 'AES-CBC' }, false, ['decrypt']);
+      const macKey = await crypto.subtle.importKey('raw', raw.slice(32, 64), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+
+      const macInput = new Uint8Array(iv.length + ct.length);
+      macInput.set(iv, 0);
+      macInput.set(ct, iv.length);
+
+      const ok = await crypto.subtle.verify('HMAC', macKey, mac, macInput);
+      if (!ok) throw new Error('BAD_PASSWORD');
+
+      const pt = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, encKey, ct);
+      return new TextDecoder().decode(pt);
+    }
+
+    async function loadTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        const active = b.dataset.tab === tab;
+        b.style.background = active ? 'var(--primary)' : 'transparent';
+        b.style.color = active ? '#ffffff' : 'var(--muted)';
+      });
+
+      const status = document.getElementById('status-msg');
+      if (!cache[tab]) {
+        status.classList.remove('hidden');
+        const res = await fetch(`data/${tab}.enc.json`);
+        if (!res.ok) throw new Error('FETCH_FAILED');
+        const blob = await res.json();
+        cache[tab] = await decryptBlob(blob, currentPassword);
+        status.classList.add('hidden');
+      }
+
+      const frame = document.getElementById('view-frame');
+      frame.srcdoc = cache[tab];
+      frame.onload = () => {
+        try { frame.contentWindow.postMessage({ type: 'set-theme', theme: currentTheme }, '*'); } catch (e) {}
+      };
+    }
+
+    async function unlockWith(pw) {
+      const btn = document.getElementById('unlock-btn');
+      const err = document.getElementById('err');
+      err.classList.add('hidden');
+      btn.disabled = true;
+      btn.textContent = 'Decrypting…';
+      try {
+        currentPassword = pw;
+        await loadTab('network');
+        try { sessionStorage.setItem('sham_hub_pw', pw); } catch (e) {}
+        document.getElementById('gate').classList.add('hidden');
+        document.getElementById('app').classList.remove('hidden');
+      } catch (e) {
+        currentPassword = null;
+        err.textContent = e.message === 'BAD_PASSWORD'
+          ? 'Incorrect password. Please try again.'
+          : 'Could not load encrypted data (' + e.message + ').';
+        err.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Unlock Hub';
+      }
+    }
+
+    document.getElementById('unlock-form').addEventListener('submit', e => {
+      e.preventDefault();
+      unlockWith(document.getElementById('pw').value.trim());
+    });
+
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.addEventListener('click', () => loadTab(b.dataset.tab));
+    });
+
+    document.getElementById('theme-btn').addEventListener('click', () => {
+      currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+      document.documentElement.classList.toggle('light', currentTheme === 'light');
+      try { sessionStorage.setItem('sham_theme', currentTheme); } catch (e) {}
+      const frame = document.getElementById('view-frame');
+      try { frame.contentWindow.postMessage({ type: 'set-theme', theme: currentTheme }, '*'); } catch (e) {}
+    });
+
+    document.getElementById('lock-btn').addEventListener('click', () => {
+      try { sessionStorage.removeItem('sham_hub_pw'); } catch (e) {}
+      location.reload();
+    });
+
+    // Auto-unlock within same browser tab session
+    try {
+      const saved = sessionStorage.getItem('sham_hub_pw');
+      if (saved) unlockWith(saved);
+    } catch (e) {}
+  </script>
+</body>
+</html>

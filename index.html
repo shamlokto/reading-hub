@@ -68,6 +68,7 @@
         <div class="flex items-center gap-1 text-xs">
           <button data-tab="network" class="tab-btn min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition">Network (59)</button>
           <button data-tab="brief" class="tab-btn min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition">Tier 1 Brief (15)</button>
+          <button data-tab="curation" class="tab-btn min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition">Data &amp; Audit (155)</button>
           <button data-tab="claims" class="tab-btn min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition">My Papers Audit (26)</button>
         </div>
       </div>
@@ -149,8 +150,23 @@
       frame.srcdoc = cache[tab];
       frame.onload = () => {
         try { frame.contentWindow.postMessage({ type: 'set-theme', theme: currentTheme }, '*'); } catch (e) {}
+        if (pendingFilterPaperId && tab === 'curation') {
+          const pid = pendingFilterPaperId;
+          pendingFilterPaperId = null;
+          setTimeout(() => {
+            try { frame.contentWindow.postMessage({ type: 'filter-paper', ref_id: pid }, '*'); } catch (e) {}
+          }, 60);
+        }
       };
     }
+
+    let pendingFilterPaperId = null;
+    window.addEventListener('message', ev => {
+      if (ev.data && ev.data.type === 'open-curation-tab' && ev.data.ref_id) {
+        pendingFilterPaperId = ev.data.ref_id;
+        loadTab('curation');
+      }
+    });
 
     async function unlockWith(pw) {
       const btn = document.getElementById('unlock-btn');
